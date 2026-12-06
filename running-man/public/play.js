@@ -1,0 +1,255 @@
+const { $, esc } = RM;
+const params = new URLSearchParams(location.search);
+const ROOM = (params.get('room') || '').toUpperCase();
+const TOKEN_KEY = 'rm_token_' + ROOM;
+const socket = io();
+let S = null; // 최근 상태
+let hideCode = false;
+
+if (!ROOM) location.href = '/';
+$('#joinRoom').textContent = ROOM;
+
+function join(name) {
+  socket.emit('player:join', { room: ROOM, name, token: localStorage.getItem(TOKEN_KEY) }, (res) => {
+    if (!res.ok) {
+      localStorage.removeItem(TOKEN_KEY);
+      showJoin();
+      return RM.toast(res.msg, 'danger');
+    }
+    localStorage.setItem(TOKEN_KEY, res.token);
+    $('#joinView').classList.add('hidden');
+    $('#gameView').classList.remove('hidden');
+    RM.keepAwake();
+  });
+}
+function showJoin() {
+  $('#joinView').classList.remove('hidden');
+  $('#gameView').classList.add('hidden');
+}
+
+socket.on('connect', () => {
+  $('#disconnected').classList.add('hidden');
+  if (localStorage.getItem(TOKEN_KEY)) join();
+  else showJoin();
+});
+socket.on('disconnect', () => $('#disconnected').classList.remove('hidden'));
+socket.on('kicked', () => {
+  localStorage.removeItem(TOKEN_KEY);
+  RM.alarm({ title: '🚪 퇴장', body: '관제탑에 의해 퇴장 처리되었습니다.', level: 'warn' });
+  showJoin();
+});
+
+$('#joinBtn').onclick = () => {
+  RM.unlockAudio();
+  const n = $('#nameInput').value.trim();
+  if (!n) return RM.toast('닉네임을 입력하세요.', 'warn');
+  join(n);
+};
+$('#nameInput').onkeydown = (e) => e.key === 'Enter' && $('#joinBtn').click();
+
+// ── 알람 / 상태 ──
+socket.on('alarm', (a) => RM.alarm(a));
+let prevAlive = null;
+socket.on('state', (s) => {
+  RM.syncClock(s);
+  S = s;
+  if (prevAlive === true && !s.me.alive) navigator.vibrate && navigator.vibrate([600, 100, 600]);
+  prevAlive = s.me.alive;
+  render();
+});
+
+// ── 공격 ──
+$('#attackInput').addEventListener('input', (e) => (e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4)));
+$('#attackInput').onkeydown = (e) => e.key === 'Enter' && $('#attackBtn').click();
+$('#attackBtn').onclick = () => {
+  const code = $('#attackInput').value;
+  if (code.length !== 4) return RM.toast('4자리 숫자를 입력하세요.', 'warn');
+  $('#attackBtn').disabled = true;
+  socket.emit('player:attack', { code }, (res) => {
+    $('#attackBtn').disabled = false;
+    if (res.ok) {
+      $('#attackInput').value = '';
+      const good = res.result === 'out' || res.result === 'armor';
+      RM.beep(good ? [[784, 0.1], [1047, 0.3]] : [[300, 0.3]]);
+      RM.toast(res.msg, good ? 'good' : 'warn', 4000);
+    } else {
+      RM.beep([[200, 0.3]]);
+      RM.toast(res.msg, 'danger', 3500);
+    }
+  });
+};
+
+$('#secret').onclick = () => { hideCode = !hideCode; render(); };
+
+// ── 렌더링 ──
+const STATUS = { lobby: '대기 중', playing: '진행 중', paused: '휴전', ended: '종료' };
+const team = (id) => (S.teams.find((t) => t.id === id) || { name: '?', color: '#555' });
+
+function attackBlockedReason() {
+  const me = S.me; const now = RM.serverNow();
+  if (S.status === 'lobby') return '게임 시작을 기다리는 중…';
+  if (S.status === 'paused') return '🕊️ 일시 휴전 중';
+  if (S.status === 'ended') return '게임 종료';
+  if (!me.alive) return '아웃된 상태입니다';
+  if (S.timeStop && S.timeStop.until > now && S.timeStop.by !== me.id) return `⏳ 시간 정지 (${RM.secLeft(S.timeStop.until)}초)`;
+  if ((S.silence[me.teamId] || 0) > now) return `🤐 침묵의 저주 (${RM.secLeft(S.silence[me.teamId])}초)`;
+  if (me.lockUntil > now) return `🔒 잠금 (${RM.secLeft(me.lockUntil)}초)`;
+  return '';
+}
+
+function renderEffects() {
+  if (!S) return;
+  const me = S.me; const now = RM.serverNow(); const out = [];
+  if (me.bomb && me.bomb.until > now) out.push(`<div class="effect bomb">💣 시한폭탄 ${RM.secLeft(me.bomb.until)}초! 누군가를 아웃시켜 해체하세요!</div>`);
+  if (me.invisibleUntil > now) out.push(`<div class="effect inv">👻 투명인간 ${RM.secLeft(me.invisibleUntil)}초 남음 — 공격 무효</div>`);
+  if (S.timeStop && S.timeStop.until > now) {
+    out.push(S.timeStop.by === me.id
+      ? `<div class="effect inv">⏳ 내가 시간을 멈췄다! ${RM.secLeft(S.timeStop.until)}초 동안 나만 움직일 수 있음</div>`
+      : `<div class="effect warn">⏳ ${esc(S.timeStop.byName)} 님이 시간을 멈춤 — ${RM.secLeft(S.timeStop.until)}초</div>`);
+  }
+  for (const [tid, until] of Object.entries(S.silence || {})) {
+    if (until > now) out.push(`<div class="effect warn">🤐 ${esc(team(tid).name)} 침묵 — ${RM.secLeft(until)}초</div>`);
+  }
+  for (const l of S.links || []) {
+    if (l.a === me.name || l.b === me.name) out.push(`<div class="effect warn">💞 운명 공동체: ${esc(l.a)} ♥ ${esc(l.b)}</div>`);
+  }
+  $('#effects').innerHTML = out.join('');
+
+  const reason = attackBlockedReason();
+  $('#attackBtn').disabled = !!reason;
+  $('#attackInput').disabled = !!reason && !(me.lockUntil > now);
+  $('#attackBlocked').textContent = reason;
+
+  if (S.reveal && me.clairUntil > now) {
+    $('#revealCard').classList.remove('hidden');
+    $('#revealCard').innerHTML = `<h2>👁️ 천리안 투시 (${RM.secLeft(me.clairUntil)}초)</h2>` +
+      (S.reveal.length ? S.reveal.map((r) => `<div class="row" style="padding:4px 0"><span class="team-badge" style="background:${team(r.teamId).color}">${esc(team(r.teamId).name)}</span>
+        <b class="grow">${esc(r.name)}</b><span class="mono">${esc(r.prefix)}**</span>
+        <span>${r.abilities.map((k) => ABILITIES[k].icon).join(' ') || '-'}</span></div>`).join('') : '<p class="muted">투시할 상대가 없습니다.</p>');
+  } else $('#revealCard').classList.add('hidden');
+}
+
+function render() {
+  if (!S) return;
+  const me = S.me; const myTeam = team(me.teamId);
+  $('#statusPill').textContent = STATUS[S.status];
+  $('#statusPill').className = 'pill ' + S.status;
+  $('#roomLabel').textContent = '방 ' + S.code;
+  $('#teamBadge').textContent = myTeam.name;
+  $('#teamBadge').style.background = myTeam.color;
+  $('#myName').textContent = me.name;
+  $('#secret').textContent = me.code;
+  $('#secret').classList.toggle('blur', hideCode);
+  $('#outBanner').classList.toggle('hidden', me.alive);
+  document.body.style.boxShadow = `inset 0 6px 0 ${myTeam.color}`;
+
+  // 초능력
+  $('#abilities').innerHTML = me.abilities.length
+    ? me.abilities.map((a) => {
+        const ab = ABILITIES[a.key];
+        const btn = ab.type === 'active' ? `<button class="btn primary sm" data-use="${a.uid}">발동</button>` : '<span class="tag">자동 발동</span>';
+        return `<div class="ability"><div class="icon">${ab.icon}</div><div class="grow"><div class="name">${esc(ab.name)}<span class="tag">${ab.type === 'active' ? '액티브' : '패시브'}</span></div><div class="desc">${esc(ab.desc)}</div></div>${btn}</div>`;
+      }).join('')
+    : '<p class="muted">아직 초능력이 없습니다. 미션을 성공해 각성하세요!</p>';
+  document.querySelectorAll('[data-use]').forEach((b) => (b.onclick = () => startAbility(b.dataset.use)));
+
+  // 미션
+  const REPORT = { pending: '⏳ 승인 대기 중', approved: '✅ 성공!', rejected: '❌ 반려됨 (재도전 가능)' };
+  $('#missions').innerHTML = S.missions.length
+    ? S.missions.slice().reverse().map((m) => {
+        const canReport = m.status === 'active' && (!m.myReport || m.myReport === 'rejected');
+        return `<div class="mission"><div class="title">${m.status === 'active' ? '🚨' : '🏁'} ${esc(m.title)}</div>
+          ${m.desc ? `<div style="margin:4px 0">${esc(m.desc)}</div>` : ''}
+          <div class="muted">보상: ${esc(rewardText(m.reward))}${m.status !== 'active' ? ' · 종료된 미션' : ''}</div>
+          <div class="row" style="margin-top:8px">${m.myReport ? `<b class="grow">${REPORT[m.myReport]}</b>` : '<span class="grow"></span>'}
+          ${canReport ? `<button class="btn good sm" data-report="${m.id}">우리 팀 완료 보고</button>` : ''}</div></div>`;
+      }).join('')
+    : '<p class="muted">진행 중인 미션이 없습니다.</p>';
+  document.querySelectorAll('[data-report]').forEach((b) => (b.onclick = () => {
+    if (!confirm('정말 미션을 완료했나요? 관제탑에 보고합니다.')) return;
+    socket.emit('player:report', { missionId: b.dataset.report }, (r) => RM.toast(r.msg || '보고 완료', r.ok ? 'good' : 'danger'));
+  }));
+
+  // 팀 현황
+  $('#teams').innerHTML = S.teams.map((t) => {
+    const ps = S.players.filter((p) => p.teamId === t.id);
+    const alive = ps.filter((p) => p.alive).length;
+    return `<div class="team-col" style="border-color:${t.color}"><b>${esc(t.name)}</b>${t.id === me.teamId ? ' (우리팀)' : ''}
+      <div class="count">${alive}<span class="muted" style="font-size:14px"> / ${ps.length}명 생존</span></div>
+      <ul class="plist">${ps.map((p) => `<li class="${p.alive ? '' : 'dead'}"><span class="dot ${p.connected ? '' : 'off'}"></span>${esc(p.name)}${p.kills ? ` 🎯${p.kills}` : ''}</li>`).join('')}</ul></div>`;
+  }).join('');
+  if (S.status === 'ended' && S.winner) {
+    $('#teams').insertAdjacentHTML('afterbegin', `<div style="grid-column:1/-1;text-align:center;font-size:22px;font-weight:900">🏆 ${esc(team(S.winner).name)} 승리!</div>`);
+  }
+
+  $('#feed').innerHTML = RM.feedHtml(S.feed);
+  renderEffects();
+}
+setInterval(renderEffects, 500);
+
+function rewardText(r) {
+  if (r === 'none') return '없음';
+  if (r === 'random') return '팀 전원 랜덤 초능력 ⚡';
+  if (r === 'revive') return '팀 아웃자 전원 부활 ✨';
+  return ABILITIES[r] ? `팀 전원 ${ABILITIES[r].icon} ${ABILITIES[r].name}` : r;
+}
+
+// ── 초능력 사용 (대상 선택 모달) ──
+function modal(title, html) {
+  const el = document.createElement('div');
+  el.className = 'modal';
+  el.innerHTML = `<div class="modal-box"><h2>${title}</h2>${html}<button class="btn big" data-close style="margin-top:10px">취소</button></div>`;
+  el.onclick = (e) => { if (e.target === el || e.target.dataset.close !== undefined) el.remove(); };
+  document.body.appendChild(el);
+  return el;
+}
+
+function choose(title, options) {
+  return new Promise((resolve) => {
+    if (!options.length) { RM.toast('선택할 수 있는 대상이 없습니다.', 'warn'); return resolve(null); }
+    const el = modal(title, options.map((o, i) => `<button class="btn choice" data-i="${i}">${o.html}</button>`).join(''));
+    el.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => { el.remove(); resolve(options[b.dataset.i].value); }));
+  });
+}
+
+const playerOpt = (p) => ({ value: p.id, html: `<span class="team-badge" style="background:${team(p.teamId).color}">${esc(team(p.teamId).name)}</span> ${esc(p.name)}` });
+
+async function startAbility(uid) {
+  const a = S.me.abilities.find((x) => x.uid === uid);
+  if (!a) return;
+  const ab = ABILITIES[a.key];
+  const me = S.me;
+  const args = { uid };
+  const enemies = S.players.filter((p) => p.alive && p.teamId !== me.teamId);
+
+  if (ab.target === 'enemy') {
+    args.target = await choose(`${ab.icon} ${ab.name}: 대상 선택`, enemies.map(playerOpt));
+    if (!args.target) return;
+  } else if (ab.target === 'deadTeammate') {
+    args.target = await choose(`${ab.icon} 부활시킬 팀원`, S.players.filter((p) => !p.alive && p.teamId === me.teamId).map(playerOpt));
+    if (!args.target) return;
+  } else if (ab.target === 'enemyTeam') {
+    args.team = await choose(`${ab.icon} 침묵시킬 팀`, S.teams.filter((t) => t.id !== me.teamId).map((t) => ({ value: t.id, html: `<span class="team-badge" style="background:${t.color}">${esc(t.name)}</span>` })));
+    if (!args.team) return;
+  } else if (ab.target === 'twoPlayers') {
+    const alive = S.players.filter((p) => p.alive);
+    args.target = await choose('💞 첫 번째 사람', alive.map(playerOpt));
+    if (!args.target) return;
+    args.target2 = await choose('💞 두 번째 사람', alive.filter((p) => p.id !== args.target).map(playerOpt));
+    if (!args.target2) return;
+  } else if (!confirm(`${ab.icon} ${ab.name}을(를) 발동할까요?\n\n${ab.desc}`)) return;
+
+  socket.emit('player:ability', args, (res) => {
+    if (res.ok) {
+      RM.beep([[523, 0.08], [784, 0.08], [1047, 0.25]]);
+      RM.alarm({ title: `${ab.icon} ${ab.name} 발동!`, body: res.msg, level: 'good' });
+    } else RM.toast(res.msg, 'danger');
+  });
+}
+
+// ── 도감 ──
+$('#dexBtn').onclick = () => {
+  const list = (type) => Object.values(ABILITIES).filter((a) => a.type === type)
+    .map((a) => `<div class="ability"><div class="icon">${a.icon}</div><div><div class="name">${esc(a.name)}</div><div class="desc">${esc(a.desc)}</div></div></div>`).join('');
+  modal('⚡ 초능력 도감', `<h3>패시브 (위기 시 자동 발동)</h3>${list('passive')}<h3>액티브 (직접 발동)</h3>${list('active')}`);
+};

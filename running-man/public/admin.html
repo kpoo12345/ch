@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>런닝맨 중앙 관제탑</title>
+  <link rel="stylesheet" href="style.css" />
+  <style>
+    body.screen .ctrl { display: none !important; }
+    body.screen .admin-grid { grid-template-columns: 420px 1fr; }
+    body.screen .qr { max-width: 400px; }
+    body.screen #teamsBoard .count { font-size: 48px; }
+    body.screen .feed { max-height: 70vh; font-size: 20px; }
+    .preset { margin: 2px; }
+  </style>
+</head>
+<body class="wide">
+  <div class="status-bar">
+    <h1 style="margin:0">🗼 중앙 관제탑 <span class="pill" id="statusPill"></span></h1>
+    <div class="row">
+      <button class="btn sm" id="screenBtn">📺 전광판 모드</button>
+      <button class="btn sm ctrl" id="dexBtn">⚡ 도감</button>
+    </div>
+  </div>
+
+  <div class="admin-grid">
+    <!-- 왼쪽: 입장 / 진행 -->
+    <div>
+      <div class="card">
+        <div class="muted" style="text-align:center">QR코드를 찍어 입장하세요</div>
+        <div class="room-code" id="roomCode"></div>
+        <img class="qr" id="qr" alt="입장 QR코드" />
+        <div class="join-url" id="joinUrl"></div>
+        <div class="ctrl" id="ipPick" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card ctrl">
+        <h2>🎮 게임 진행</h2>
+        <div class="row">
+          <button class="btn good grow" data-act="start" id="startBtn">▶ 게임 시작</button>
+          <button class="btn grow" data-act="pause">🕊️ 일시 휴전</button>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <button class="btn grow" data-act="end">🏁 종료</button>
+          <button class="btn grow" id="resetBtn">🔄 초기화</button>
+        </div>
+      </div>
+
+      <div class="card ctrl">
+        <h2>👥 팀 설정</h2>
+        <div class="row">
+          <select id="teamCount" class="grow">
+            <option value="2">2팀</option><option value="3">3팀</option><option value="4">4팀</option>
+            <option value="5">5팀</option><option value="6">6팀</option>
+          </select>
+          <button class="btn" id="setTeamsBtn">팀 수 적용</button>
+        </div>
+        <button class="btn big" data-act="autoAssign" style="margin-top:6px">🔀 전원 무작위 균등 배정</button>
+        <div id="teamNames" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card ctrl">
+        <h2>⚡ 초능력 · 부활</h2>
+        <button class="btn primary big" id="randomAllBtn">🎲 생존자 전원 랜덤 초능력 1개 지급!</button>
+        <div class="row" style="margin-top:6px" id="randomTeamBtns"></div>
+        <button class="btn big" data-act="reviveAll" style="margin-top:6px">✨ 아웃자 전원 부활</button>
+      </div>
+    </div>
+
+    <!-- 가운데: 현황 / 참가자 -->
+    <div>
+      <div class="card">
+        <h2>📊 생존 현황</h2>
+        <div class="teams" id="teamsBoard"></div>
+      </div>
+      <div class="card ctrl">
+        <h2>🧑‍🤝‍🧑 참가자 (<span id="pCount">0</span>명)</h2>
+        <div style="overflow-x:auto"><table id="pTable"></table></div>
+      </div>
+    </div>
+
+    <!-- 오른쪽: 알람 / 미션 / 중계 -->
+    <div>
+      <div class="card ctrl">
+        <h2>📢 전원 휴대폰 알람</h2>
+        <div id="alarmPresets"></div>
+        <input id="alarmTitle" placeholder="제목 (예: 제한구역 축소!)" style="margin-top:6px" />
+        <textarea id="alarmBody" placeholder="내용 (예: 지금부터 2층은 출입 금지입니다)" style="margin-top:6px"></textarea>
+        <div class="row" style="margin-top:6px">
+          <select id="alarmTarget" class="grow"></select>
+          <select id="alarmLevel" style="width:120px">
+            <option value="warn">⚠️ 경고</option><option value="danger">🚨 긴급</option>
+            <option value="info">ℹ️ 안내</option><option value="good">🎉 축하</option>
+          </select>
+        </div>
+        <button class="btn primary big" id="alarmBtn" style="margin-top:6px">📢 알람 보내기</button>
+      </div>
+
+      <div class="card ctrl">
+        <h2>🚨 돌발 미션</h2>
+        <div id="missionPresets"></div>
+        <input id="mTitle" placeholder="미션 제목" style="margin-top:6px" />
+        <textarea id="mDesc" placeholder="미션 설명"></textarea>
+        <select id="mReward" style="margin-top:6px"></select>
+        <button class="btn primary big" id="missionBtn" style="margin-top:6px">🚨 미션 하달</button>
+        <div id="missionList" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card">
+        <h2>📡 실시간 중계</h2>
+        <ul class="feed" id="feed"></ul>
+      </div>
+    </div>
+  </div>
+
+  <div id="disconnected" class="toast toast-danger hidden" style="position:fixed;bottom:10px;left:10px;right:10px">⚠️ 서버 연결이 끊겼습니다. 다시 연결 중…</div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="abilities.js"></script>
+  <script src="common.js"></script>
+  <script src="admin.js"></script>
+</body>
+</html>

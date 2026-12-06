@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1117" />
+  <title>런닝맨 참가자</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- 입장 화면 -->
+  <div id="joinView" class="hidden">
+    <h1 style="text-align:center;font-size:28px;margin-top:30px">🏃 스마트 런닝맨</h1>
+    <div class="card">
+      <h2>방 <span id="joinRoom" style="color:var(--accent)"></span> 입장</h2>
+      <p class="muted">게임에서 쓸 닉네임을 입력하세요. (최대 12자)</p>
+      <input id="nameInput" maxlength="12" placeholder="닉네임" autocomplete="off" />
+      <div style="height:10px"></div>
+      <button class="btn primary big" id="joinBtn">입장하기</button>
+      <p class="muted" style="margin-top:12px">🔊 알람 소리를 들으려면 휴대폰 무음 모드를 꺼 주세요.<br />📱 게임 중에는 이 화면을 켜 두세요.</p>
+    </div>
+  </div>
+
+  <!-- 게임 화면 -->
+  <div id="gameView" class="hidden">
+    <div class="status-bar">
+      <div><span class="pill" id="statusPill"></span> <span class="muted" id="roomLabel"></span></div>
+      <div class="row">
+        <button class="btn sm" id="dexBtn">⚡ 도감</button>
+        <span class="team-badge" id="teamBadge"></span>
+      </div>
+    </div>
+
+    <div id="outBanner" class="out-banner hidden">💥 OUT 💥<div style="font-size:14px;font-weight:600;margin-top:4px">팀원의 부활을 기다리세요!</div></div>
+    <div id="effects"></div>
+
+    <div class="card code-card">
+      <div class="label">👤 <b id="myName"></b> 님의 이름표 암호</div>
+      <div class="secret" id="secret" title="눌러서 가리기/보이기"></div>
+      <div class="muted">이 숫자를 이름표 안쪽에 적어 등에 붙이세요. 숫자를 눌러 가릴 수 있어요.</div>
+    </div>
+
+    <div class="card" id="attackCard">
+      <h2>🎯 이름표 공격</h2>
+      <p class="muted" style="margin-top:-4px">뜯은 이름표의 4자리 암호를 입력하세요.</p>
+      <input id="attackInput" class="code-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="····" autocomplete="off" />
+      <div style="height:8px"></div>
+      <button class="btn danger big" id="attackBtn">💥 아웃시키기!</button>
+      <div class="muted" id="attackBlocked" style="margin-top:8px;text-align:center"></div>
+    </div>
+
+    <div class="card reveal hidden" id="revealCard"></div>
+
+    <div class="card">
+      <h2>⚡ 내 초능력</h2>
+      <div id="abilities"></div>
+    </div>
+
+    <div class="card">
+      <h2>🚨 미션</h2>
+      <div id="missions"></div>
+    </div>
+
+    <div class="card">
+      <h2>📊 생존 현황</h2>
+      <div class="teams" id="teams"></div>
+    </div>
+
+    <div class="card">
+      <h2>📡 실시간 중계</h2>
+      <ul class="feed" id="feed"></ul>
+    </div>
+  </div>
+
+  <div id="disconnected" class="toast toast-danger hidden" style="position:fixed;bottom:10px;left:10px;right:10px">⚠️ 서버 연결이 끊겼습니다. 다시 연결 중…</div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="abilities.js"></script>
+  <script src="common.js"></script>
+  <script src="play.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "church-running-man",
+  "version": "1.0.0",
+  "description": "교회 스마트 런닝맨 - 스마트폰 실시간 이름표 뜯기 게임",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/simulate.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.1"
+  }
+}
