@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 const { Server } = require('socket.io');
+const webpush = require('web-push');
 const ABILITIES = require('./public/abilities.js');
 
 const PORT = process.env.PORT || 3000;
@@ -17,7 +18,51 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { pingInterval: 10000, pingTimeout: 20000 });
 
+app.set('trust proxy', true);
 app.use(express.static(path.join(__dirname, 'public')));
+
+// ───────────────────────── 인터넷 주소 / 잠금화면 푸시 ─────────────────────────
+// 인터넷(HTTPS) 주소: npm run online 이 자동으로 채움. Render 에서는 RENDER_EXTERNAL_URL 사용
+let publicUrl = process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || null;
+const setPublicUrl = (u) => { publicUrl = u; io.emit('publicUrl', u); };
+
+// VAPID 키: 환경변수가 없으면 처음 실행 때 만들어 data/vapid.json 에 저장
+function loadVapid() {
+  if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+    return { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY };
+  }
+  const file = path.join(DATA_DIR, 'vapid.json');
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {}
+  const keys = webpush.generateVAPIDKeys();
+  try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(file, JSON.stringify(keys)); } catch (e) {}
+  return keys;
+}
+const VAPID = loadVapid();
+webpush.setVapidDetails('mailto:running-man@example.com', VAPID.publicKey, VAPID.privateKey);
+
+let sendPush = (sub, payload, opts) => webpush.sendNotification(sub, payload, opts);
+const setPushSender = (fn) => { sendPush = fn; }; // 테스트용
+
+app.get('/api/push-key', (req, res) => res.json({ key: VAPID.publicKey }));
+
+// 홈 화면에 추가했을 때 이 방·이 플레이어로 바로 열리도록 방마다 manifest 를 만듦
+app.get('/manifest.webmanifest', (req, res) => {
+  const room = String(req.query.room || '').replace(/[^A-Za-z]/g, '').slice(0, 4).toUpperCase();
+  const t = String(req.query.t || '').replace(/[^a-f0-9]/g, '').slice(0, 64);
+  res.type('application/manifest+json').send(JSON.stringify({
+    name: '교회 스마트 런닝맨',
+    short_name: '런닝맨',
+    start_url: room ? `/play.html?room=${room}${t ? '&t=' + t : ''}` : '/',
+    scope: '/',
+    display: 'standalone',
+    background_color: '#0f1117',
+    theme_color: '#0f1117',
+    icons: [
+      { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+    ],
+  }));
+});
 
 // 같은 Wi‑Fi의 폰이 접속할 수 있는 이 컴퓨터의 내부 IP 목록
 app.get('/api/info', (req, res) => {
@@ -27,7 +72,7 @@ app.get('/api/info', (req, res) => {
       if (ni.family === 'IPv4' && !ni.internal) ips.push(ni.address);
     }
   }
-  res.json({ ips, port: Number(PORT) });
+  res.json({ ips, port: Number(PORT), publicUrl });
 });
 
 app.get('/api/qr', async (req, res) => {
@@ -502,6 +547,7 @@ function playerView(room, p) {
       invisibleUntil: p.invisibleUntil,
       clairUntil: p.clairUntil,
       bomb: p.bomb ? { until: p.bomb.until } : null,
+      push: !!p.push,
     },
     players: publicPlayers(room),
     missions: myTeamMissions,
@@ -519,7 +565,7 @@ function adminView(room) {
       .sort((a, b) => a.joinedAt - b.joinedAt)
       .map((p) => ({
         id: p.id, name: p.name, code: p.code, teamId: p.teamId, alive: p.alive, connected: p.connected, kills: p.kills,
-        abilities: p.abilities, invisibleUntil: p.invisibleUntil, bomb: p.bomb, lockUntil: p.lockUntil,
+        abilities: p.abilities, invisibleUntil: p.invisibleUntil, bomb: p.bomb, lockUntil: p.lockUntil, push: !!p.push,
       })),
     missions: room.missions,
   };
@@ -546,12 +592,35 @@ function socketsOf(room, pid) {
 }
 function notify(room, pid, title, body, level = 'info') {
   for (const s of socketsOf(room, pid)) s.emit('alarm', { title, body, level, small: true });
+  const p = room.players[pid];
+  if (p) pushTo(room, p, { title, body, level });
+}
+
+// 화면을 보고 있는 폰이 없을 때만 잠금화면 알림을 보냄 (보고 있으면 화면 팝업으로 충분)
+function pushTo(room, p, { title, body, level, id }, force = false) {
+  if (!p.push) return;
+  if (!force && socketsOf(room, p.id).some((s) => s.data.visible)) return;
+  const payload = JSON.stringify({
+    title, body: body || '', level: level || 'info', tag: id || rid(4),
+    url: `/play.html?room=${room.code}`,
+  });
+  Promise.resolve()
+    .then(() => sendPush(p.push, payload, { TTL: 180, urgency: 'high' }))
+    .catch((err) => {
+      if (err.statusCode === 404 || err.statusCode === 410) { p.push = null; save(); }
+      else console.error('푸시 실패:', err.statusCode || '', err.body || err.message);
+    });
 }
 // 전체 알람은 방에 기록해 두고 상태와 함께 보냄 → 화면이 꺼져 있던 폰도 다시 켜면 놓친 알람을 봄
 function broadcastAlarm(room, alarm, exceptPid, teamId) {
   room.alarms = room.alarms || [];
   room.alarms.push({ id: rid(4), t: now(), title: alarm.title, body: alarm.body || '', level: alarm.level || 'info', teamId: teamId || null, except: exceptPid || null });
   if (room.alarms.length > 30) room.alarms.splice(0, room.alarms.length - 30);
+  const rec = room.alarms[room.alarms.length - 1];
+  for (const p of Object.values(room.players)) {
+    if ((teamId && p.teamId !== teamId) || p.id === exceptPid) continue;
+    pushTo(room, p, rec);
+  }
   sync(room);
 }
 const ALARM_REPLAY_MS = 3 * 60 * 1000;
@@ -642,7 +711,7 @@ io.on('connection', (socket) => {
       addFeed(room, `🙋 ${label(room, p)} 님 입장`, 'join');
     }
     p.connected = true;
-    socket.data = { room: room.code, role: 'player', pid: p.id };
+    socket.data = { room: room.code, role: 'player', pid: p.id, visible: true };
     sync(room);
     return { ok: true, token: p.token };
   }));
@@ -655,6 +724,20 @@ io.on('connection', (socket) => {
     sync(room);
     return res;
   });
+
+  socket.on('player:push', asPlayer((room, p, { sub }) => {
+    if (!sub || typeof sub.endpoint !== 'string' || !/^https:\/\//.test(sub.endpoint) || !sub.keys) return { ok: false, msg: '알림 등록 정보가 올바르지 않습니다.' };
+    p.push = { endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) } };
+    return { ok: true };
+  }));
+
+  socket.on('player:pushTest', asPlayer((room, p) => {
+    if (!p.push) return { ok: false, msg: '먼저 알림을 켜 주세요.' };
+    setTimeout(() => pushTo(room, p, { title: '🔔 알림 테스트 성공!', body: '게임 중 알람이 이렇게 잠금화면에 뜹니다.', level: 'good' }, true), 5000);
+    return { ok: true, msg: '5초 뒤 알림이 옵니다. 지금 화면을 꺼 보세요!' };
+  }));
+
+  socket.on('player:visibility', ({ visible } = {}) => { socket.data.visible = !!visible; });
 
   socket.on('player:attack', asPlayer((room, p, { code }) => attack(room, p, code)));
 
@@ -867,4 +950,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, io, rooms: () => rooms };
+module.exports = { server, io, rooms: () => rooms, setPublicUrl, setPushSender, PORT };

@@ -9,6 +9,11 @@ const SEEN_KEY = 'rm_seen_' + ROOM;
 const seen = new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'));
 
 if (!ROOM) location.href = '/';
+// 홈 화면 앱으로 열면 저장소가 달라지므로, 주소에 담긴 토큰으로 같은 캐릭터에 다시 들어감
+if (params.get('t')) {
+  localStorage.setItem(TOKEN_KEY, params.get('t'));
+  history.replaceState(null, '', `play.html?room=${ROOM}`);
+}
 $('#joinRoom').textContent = ROOM;
 
 function join(name) {
@@ -19,6 +24,9 @@ function join(name) {
       return RM.toast(res.msg, 'danger');
     }
     localStorage.setItem(TOKEN_KEY, res.token);
+    $('#manifestLink').href = `/manifest.webmanifest?room=${ROOM}&t=${res.token}`;
+    if (PUSH.isIOS && !PUSH.standalone) history.replaceState(null, '', `play.html?room=${ROOM}&t=${res.token}`);
+    socket.emit('player:visibility', { visible: document.visibilityState === 'visible' });
     $('#joinView').classList.add('hidden');
     $('#gameView').classList.remove('hidden');
     RM.keepAwake();
@@ -66,6 +74,7 @@ socket.on('state', (s) => {
   }
   localStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-60)));
   render();
+  if (!pushSynced) { pushSynced = true; ensurePush(true); }
 });
 
 // ── 공격 ──
@@ -277,3 +286,85 @@ $('#dexBtn').onclick = () => {
     .map((a) => `<div class="ability"><div class="icon">${a.icon}</div><div><div class="name">${esc(a.name)}</div><div class="desc">${esc(a.desc)}</div></div></div>`).join('');
   modal('⚡ 초능력 도감', `<h3>패시브 (위기 시 자동 발동)</h3>${list('passive')}<h3>액티브 (직접 발동)</h3>${list('active')}`);
 };
+
+
+// ───────────── 잠금화면 알림 (Web Push) ─────────────
+const PUSH = {
+  isIOS: /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1),
+  standalone: navigator.standalone === true || matchMedia('(display-mode: standalone)').matches,
+  supported: window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window,
+  reg: null,
+  busy: false,
+};
+let pushSynced = false;
+if (window.isSecureContext && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').then((r) => { PUSH.reg = r; renderPush(); }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => socket.emit('player:visibility', { visible: document.visibilityState === 'visible' }));
+
+function b64ToUint8(b64) {
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+}
+
+// silent=true: 이미 허락된 경우에만 조용히 다시 등록 (서버 재시작·재접속 대비)
+async function ensurePush(silent) {
+  if (!PUSH.supported || PUSH.busy) return;
+  if (silent && Notification.permission !== 'granted') return renderPush();
+  PUSH.busy = true; renderPush();
+  try {
+    if (Notification.permission !== 'granted') {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { RM.toast('알림이 허용되지 않았습니다.', 'warn'); return; }
+    }
+    const reg = PUSH.reg || (await navigator.serviceWorker.ready);
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { key } = await (await fetch('/api/push-key')).json();
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToUint8(key) });
+    }
+    await new Promise((res) => socket.emit('player:push', { sub: sub.toJSON() }, (r) => {
+      if (!r.ok) RM.toast(r.msg, 'danger'); else if (!silent) RM.toast('🔔 잠금화면 알림이 켜졌습니다!', 'good');
+      res();
+    }));
+  } catch (e) {
+    if (!silent) RM.toast('알림 등록 실패: ' + e.message, 'danger');
+  } finally { PUSH.busy = false; renderPush(); }
+}
+
+function renderPush() {
+  const el = $('#pushCard');
+  if (!el) return;
+  const on = S && S.me.push && PUSH.supported && Notification.permission === 'granted';
+  let html;
+  if (on) {
+    html = `<div class="row"><b class="grow">🔔 잠금화면 알림 켜짐</b><button class="btn sm" id="pushTest">테스트</button></div>`;
+  } else if (!window.isSecureContext) {
+    html = `<b>🔕 잠금화면 알림 꺼짐</b><div class="muted">인터넷 주소(https)로 접속했을 때만 쓸 수 있습니다. 게임 중에는 이 화면을 켜 두세요.</div>`;
+  } else if (PUSH.isIOS && !PUSH.standalone) {
+    html = `<b>🔔 아이폰 잠금화면 알림 받기</b>
+      <ol style="margin:8px 0 0;padding-left:20px;line-height:1.7">
+        <li>Safari 아래쪽 <b>공유 버튼(□↑)</b>을 누르세요</li>
+        <li><b>「홈 화면에 추가」</b>를 누르세요</li>
+        <li>홈 화면에 생긴 <b>🏃 런닝맨</b> 아이콘으로 다시 여세요</li>
+        <li>거기서 <b>「알림 켜기」</b>를 누르면 끝!</li></ol>
+      <div class="muted" style="margin-top:6px">iOS 16.4 이상, Safari에서만 됩니다. 내 캐릭터는 그대로 이어집니다.</div>`;
+  } else if (!PUSH.supported) {
+    html = `<b>🔕 이 브라우저는 잠금화면 알림을 지원하지 않습니다</b><div class="muted">크롬이나 삼성 인터넷으로 열어 주세요. 카카오톡 등 앱 안에서 열었다면 「다른 브라우저로 열기」를 누르세요.</div>`;
+  } else if (Notification.permission === 'denied') {
+    html = `<b>🔕 알림이 차단되어 있습니다</b><div class="muted">주소창 옆 자물쇠(또는 브라우저 설정) → 사이트 설정 → 알림 → 허용으로 바꾼 뒤 새로고침하세요.</div>`;
+  } else {
+    html = `<button class="btn primary big" id="pushOn" ${PUSH.busy ? 'disabled' : ''}>🔔 잠금화면 알림 켜기</button>
+      <div class="muted" style="margin-top:6px">화면이 꺼져 있어도 미션·집결·아웃 알람이 휴대폰에 뜹니다.</div>`;
+  }
+  if (el.dataset.html !== html) {
+    el.dataset.html = html;
+    el.innerHTML = html;
+    const onBtn = $('#pushOn');
+    if (onBtn) onBtn.onclick = () => ensurePush(false);
+    const test = $('#pushTest');
+    if (test) test.onclick = () => socket.emit('player:pushTest', {}, (r) => RM.toast(r.msg, r.ok ? 'good' : 'danger', 5000));
+  }
+}
+setInterval(renderPush, 1000);

@@ -30,29 +30,34 @@ function act(type, extra = {}, okMsg) {
 }
 
 // ── 입장 QR ──
+// 인터넷(https) 주소가 있으면 그걸 QR로 → LTE/5G로도 접속 가능 + 잠금화면 알림 가능
 async function setupQr() {
   const local = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
-  let bases = [location.origin];
-  if (local) {
-    try {
-      const info = await (await fetch('/api/info')).json();
-      if (info.ips.length) bases = info.ips.map((ip) => `${location.protocol}//${ip}:${location.port || info.port}`);
-    } catch (e) {}
+  let info = { ips: [], publicUrl: null };
+  try { info = await (await fetch('/api/info')).json(); } catch (e) {}
+  const opts = [];
+  if (info.publicUrl) opts.push({ base: info.publicUrl.replace(/\/$/, ''), label: '🌐 인터넷 주소 (LTE·5G 접속 + 잠금화면 알림 가능)' });
+  if (!local && location.origin !== (info.publicUrl || '').replace(/\/$/, '')) {
+    opts.push({ base: location.origin, label: location.protocol === 'https:' ? '🌐 이 주소' : '📶 이 주소 (같은 Wi‑Fi 전용)' });
   }
-  const show = (base) => {
-    const url = `${base}/play.html?room=${ROOM}`;
+  if (local) for (const ip of info.ips) opts.push({ base: `${location.protocol}//${ip}:${location.port || info.port}`, label: `📶 ${ip} (같은 Wi‑Fi 전용, 잠금화면 알림 불가)` });
+  if (!opts.length) opts.push({ base: location.origin, label: location.origin });
+
+  const show = (i) => {
+    const url = `${opts[i].base}/play.html?room=${ROOM}`;
     $('#qr').src = '/api/qr?text=' + encodeURIComponent(url);
     $('#joinUrl').textContent = url;
+    $('#netMode').textContent = opts[i].label;
   };
-  show(bases[0]);
-  if (bases.length > 1) {
-    $('#ipPick').innerHTML = `<div class="muted">폰과 같은 Wi‑Fi에 연결된 주소를 고르세요</div><select>${bases.map((b) => `<option>${esc(b)}</option>`).join('')}</select>`;
-    $('#ipPick select').onchange = (e) => show(e.target.value);
-  } else if (local) {
-    $('#ipPick').innerHTML = '<div class="muted">⚠️ 네트워크 주소를 찾지 못했습니다. 노트북이 Wi‑Fi에 연결되어 있는지 확인하세요.</div>';
-  }
+  $('#ipPick').innerHTML = `<div class="muted" id="netMode" style="text-align:center"></div>` +
+    (opts.length > 1 ? `<select style="margin-top:6px">${opts.map((o, i) => `<option value="${i}">${esc(o.label.split(' (')[0])} — ${esc(o.base)}</option>`).join('')}</select>` : '') +
+    (!info.publicUrl && local ? '<div class="muted" style="margin-top:6px">💡 와이파이 없이 LTE로 접속하게 하려면 <b>npm run online</b> 으로 실행하세요.</div>' : '');
+  const sel = $('#ipPick select');
+  if (sel) sel.onchange = (e) => show(Number(e.target.value));
+  show(0);
 }
 setupQr();
+socket.on('publicUrl', () => setupQr()); // 인터넷 주소가 바뀌면 QR 갱신
 
 // ── 버튼 ──
 document.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => act(b.dataset.act)));
@@ -124,6 +129,7 @@ function render() {
   $('#startBtn').textContent = S.status === 'paused' ? '▶ 휴전 해제 (재개)' : S.status === 'ended' ? '▶ 게임 재개' : '▶ 게임 시작';
   $('#teamCount').value = String(S.teams.length);
   $('#pCount').textContent = S.players.length;
+  $('#pushCount').textContent = S.players.filter((p) => p.push).length;
 
   // 팀 현황판
   $('#teamsBoard').innerHTML = S.teams.map((t) => {
@@ -166,7 +172,7 @@ function renderTable() {
       if (p.bomb) fx.push(`💣${RM.secLeft(p.bomb.until)}s`);
       if (p.invisibleUntil > now) fx.push('👻');
       return `<tr class="${p.alive ? '' : 'dead'}">
-        <td style="white-space:nowrap"><span class="dot ${p.connected ? '' : 'off'}"></span>${esc(p.name)}${p.kills ? ` 🎯${p.kills}` : ''}</td>
+        <td style="white-space:nowrap"><span class="dot ${p.connected ? '' : 'off'}"></span>${esc(p.name)}${p.push ? ' <span title="잠금화면 알림 켜짐">🔔</span>' : ''}${p.kills ? ` 🎯${p.kills}` : ''}</td>
         <td><select data-move="${p.id}" style="padding:4px;font-size:13px;width:auto;border-left:4px solid ${team(p.teamId).color}">
           ${S.teams.map((t) => `<option value="${t.id}" ${t.id === p.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></td>
         <td class="mono">${showCodes ? esc(p.code) : '••••'}</td>

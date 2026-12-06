@@ -2,7 +2,14 @@
 process.env.PORT = 0;
 const assert = require('assert');
 const { io: ioc } = require('socket.io-client');
-const { server, rooms } = require('../server.js');
+const { server, rooms, setPushSender } = require('../server.js');
+// 실제 푸시 서버 대신 보낸 알림을 기록
+const pushed = [];
+let pushFail = null;
+setPushSender(async (sub, payload) => {
+  if (pushFail) { const e = new Error('gone'); e.statusCode = pushFail; throw e; }
+  pushed.push({ endpoint: sub.endpoint, ...JSON.parse(payload) });
+});
 
 const emit = (s, ev, data) => new Promise((r) => s.emit(ev, data, r));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -203,6 +210,33 @@ server.listen(0, async () => {
     for (const n of ['철수', '민수', '현우']) P(n).abilities = [];
     for (const n of ['철수', '민수', '현우']) await A('eliminate', { pid: P(n).id });
     check(R().status === 'ended' && R().winner === 't2', '🏆 한 팀만 남으면 자동 승리 판정');
+
+    // ── 잠금화면 푸시 알림 ──
+    const fakeSub = (n) => ({ endpoint: `https://push.example.com/${n}`, keys: { p256dh: 'k', auth: 'a' } });
+    check(!(await emit(phones['영희'].s, 'player:push', { sub: { endpoint: 'javascript:x' } })).ok, '잘못된 알림 등록 거부');
+    for (const n of ['영희', '지영']) await emit(phones[n].s, 'player:push', { sub: fakeSub(n) });
+    check(P('영희').push && P('지영').push, '알림 등록 저장');
+    pushed.length = 0;
+    phones['지영'].s.emit('player:visibility', { visible: false }); // 지영: 화면 꺼짐
+    await wait(50);
+    await A('alarm', { title: '📍 집결 테스트', body: '본당' });
+    await wait(50);
+    check(pushed.some((x) => x.endpoint.endsWith('지영') && x.title === '📍 집결 테스트'), '화면 꺼진 폰 → 잠금화면 알림 발송');
+    check(!pushed.some((x) => x.endpoint.endsWith('영희')), '화면 보고 있는 폰 → 알림 중복 발송 안 함');
+    phones['영희'].s.close(); // 영희: 연결 끊김
+    await wait(100);
+    pushed.length = 0;
+    await A('eliminate', { pid: P('영희').id });
+    await wait(50);
+    check(pushed.some((x) => x.endpoint.endsWith('영희') && x.title.includes('아웃')), '연결 끊긴 폰에도 아웃 알림 발송');
+    pushFail = 410;
+    await A('alarm', { title: '만료 테스트' });
+    await wait(50);
+    pushFail = null;
+    check(!P('영희').push, '만료된 알림 등록은 자동 삭제');
+    const man = await (await fetch(`${url}/manifest.webmanifest?room=${room}&t=${phones['지영'].token}`)).json();
+    check(man.start_url === `/play.html?room=${room}&t=${phones['지영'].token}` && man.display === 'standalone', '홈 화면 앱 manifest (같은 캐릭터로 열림)');
+    check((await (await fetch(`${url}/api/push-key`)).json()).key.length > 40, '푸시 공개키 제공');
 
     await A('reset');
     check(R().status === 'lobby' && Object.values(R().players).every((p) => p.alive && !p.abilities.length), '🔄 초기화');

@@ -1,0 +1,16 @@
+# Render.com 무료 배포 설정 (노트북 없이 클라우드에서 실행할 때)
+services:
+  - type: web
+    name: church-running-man
+    runtime: node
+    plan: free
+    rootDir: running-man
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/info
+    envVars:
+      # npm run vapid 로 만든 값을 넣으세요 (서버가 다시 켜져도 알림 등록이 유지됨)
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false

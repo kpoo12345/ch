@@ -4,6 +4,22 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0f1117" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="런닝맨" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <link rel="icon" href="/icons/icon-192.png" />
+  <link rel="manifest" id="manifestLink" href="/manifest.webmanifest" />
+  <script>
+    // 카카오톡·라인 등 앱 안의 브라우저는 알림이 안 되므로 기본 브라우저로 다시 엶
+    (function () {
+      var ua = navigator.userAgent;
+      if (/KAKAOTALK/i.test(ua)) location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href);
+      else if (/ Line\//i.test(ua) && location.search.indexOf('openExternalBrowser') < 0)
+        location.href = location.href + (location.search ? '&' : '?') + 'openExternalBrowser=1';
+    })();
+  </script>
   <title>런닝맨 참가자</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -39,6 +55,8 @@
       <div class="secret" id="secret" title="눌러서 보기"></div>
       <div class="muted" id="codeHint"></div>
     </div>
+
+    <div class="card" id="pushCard"></div>
 
     <div class="card" id="attackCard">
       <h2>🎯 이름표 공격</h2>
