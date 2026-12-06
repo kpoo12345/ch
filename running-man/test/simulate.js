@@ -28,6 +28,7 @@ server.listen(0, async () => {
       const s = await conn();
       alarms[n] = [];
       s.on('alarm', (a) => alarms[n].push(a));
+      s.on('state', (st) => { for (const a of st.alarms || []) if (!alarms[n].some((x) => x.id === a.id)) alarms[n].push(a); });
       const r = await emit(s, 'player:join', { room, name: n });
       assert.ok(r.ok);
       phones[n] = { s, token: r.token };
@@ -51,12 +52,19 @@ server.listen(0, async () => {
     check(!(await atk('철수', P('영희').code)).ok, '게임 시작 전 공격 불가');
     await A('start');
     check(R().status === 'playing', '게임 시작');
+    await wait(100);
     check(alarms['영희'].some((a) => a.title.includes('게임 시작')), '전원 폰에 시작 알람');
 
     check((await atk('철수', P('민수').code)).msg.includes('같은 팀'), '같은 팀 공격 거부');
     let r = await atk('철수', '0000');
-    check(!r.ok && P('철수').lockUntil > Date.now(), '틀린 암호 → 3초 잠금');
+    const lock1 = P('철수').lockUntil - Date.now();
+    check(!r.ok && lock1 > 4000 && lock1 <= 5000, '틀린 암호 1회 → 5초 잠금');
+    check((await atk('철수', P('영희').code)).msg.includes('잠금'), '잠금 중에는 맞는 암호도 입력 불가');
     P('철수').lockUntil = 0;
+    await atk('철수', '0001'); P('철수').lockUntil = 0;
+    await atk('철수', '0002');
+    check(P('철수').lockUntil - Date.now() > 55000, '연속 3회 오입력 → 60초 잠금 (무작위 찍기 방지)');
+    P('철수').lockUntil = 0; P('철수').wrongTries = 0;
 
     // 일반 아웃
     r = await atk('철수', P('영희').code);
@@ -165,7 +173,20 @@ server.listen(0, async () => {
     await A('start');
 
     // 미션
+    // 화면이 꺼져 연결이 끊긴 폰도 다시 켜면 놓친 알람을 받음
+    phones['수빈'].s.close();
+    await A('alarm', { title: '📍 전원 집결', body: '본당으로!' });
+    const back = await conn();
+    let replay = null;
+    back.on('state', (st) => (replay = st));
+    await emit(back, 'player:join', { room, token: phones['수빈'].token });
+    await wait(100);
+    check(replay.alarms.some((a) => a.title === '📍 전원 집결'), '연결이 끊긴 동안 놓친 알람을 재접속 시 받음');
+    phones['수빈'].s = back;
+    back.on('state', (st) => { for (const a of st.alarms || []) if (!alarms['수빈'].some((x) => x.id === a.id)) alarms['수빈'].push(a); });
+
     await A('createMission', { title: '찬양 릴레이', desc: '테스트', reward: 'random' });
+    await wait(100);
     check(alarms['수빈'].some((a) => a.title.includes('돌발 미션')), '🚨 미션 전원 알람');
     const m = R().missions[0];
     r = await emit(phones['영희'].s, 'player:report', { missionId: m.id });

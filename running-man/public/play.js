@@ -4,7 +4,9 @@ const ROOM = (params.get('room') || '').toUpperCase();
 const TOKEN_KEY = 'rm_token_' + ROOM;
 const socket = io();
 let S = null; // 최근 상태
-let hideCode = false;
+let revealUntil = 0; // 게임 중에는 암호를 가려 두고, 누르면 5초만 보여 줌
+const SEEN_KEY = 'rm_seen_' + ROOM;
+const seen = new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'));
 
 if (!ROOM) location.href = '/';
 $('#joinRoom').textContent = ROOM;
@@ -55,6 +57,14 @@ socket.on('state', (s) => {
   S = s;
   if (prevAlive === true && !s.me.alive) navigator.vibrate && navigator.vibrate([600, 100, 600]);
   prevAlive = s.me.alive;
+  // 화면이 꺼져 있는 동안 놓친 알람까지 띄움
+  for (const a of s.alarms || []) {
+    if (seen.has(a.id)) continue;
+    seen.add(a.id);
+    const late = RM.serverNow() - a.t > 10000;
+    RM.alarm({ title: (late ? '(놓친 알람) ' : '') + a.title, body: a.body, level: a.level });
+  }
+  localStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-60)));
   render();
 });
 
@@ -79,7 +89,17 @@ $('#attackBtn').onclick = () => {
   });
 };
 
-$('#secret').onclick = () => { hideCode = !hideCode; render(); };
+$('#secret').onclick = () => { revealUntil = revealUntil > Date.now() ? 0 : Date.now() + 5000; renderCode(); };
+function renderCode() {
+  if (!S) return;
+  const lobby = S.status === 'lobby';
+  const hidden = !lobby && revealUntil < Date.now();
+  $('#secret').textContent = S.me.code;
+  $('#secret').classList.toggle('blur', hidden);
+  $('#codeHint').textContent = lobby
+    ? '이 숫자를 이름표 안쪽에 적어 등에 붙이세요. 게임이 시작되면 자동으로 가려집니다.'
+    : hidden ? '🙈 다른 사람이 못 보게 가려 두었어요. 누르면 5초간 보입니다.' : `${Math.ceil((revealUntil - Date.now()) / 1000)}초 후 다시 가려집니다.`;
+}
 
 // ── 렌더링 ──
 const STATUS = { lobby: '대기 중', playing: '진행 중', paused: '휴전', ended: '종료' };
@@ -138,8 +158,6 @@ function render() {
   $('#teamBadge').textContent = myTeam.name;
   $('#teamBadge').style.background = myTeam.color;
   $('#myName').textContent = me.name;
-  $('#secret').textContent = me.code;
-  $('#secret').classList.toggle('blur', hideCode);
   $('#outBanner').classList.toggle('hidden', me.alive);
   document.body.style.boxShadow = `inset 0 6px 0 ${myTeam.color}`;
 
@@ -184,8 +202,14 @@ function render() {
 
   $('#feed').innerHTML = RM.feedHtml(S.feed);
   renderEffects();
+  renderCode();
 }
-setInterval(renderEffects, 500);
+setInterval(() => {
+  renderEffects();
+  renderCode();
+  $('#soundBtn').classList.toggle('hidden', RM.audioReady() || $('#gameView').classList.contains('hidden'));
+}, 500);
+$('#soundBtn').onclick = () => { RM.unlockAudio(); RM.beep([[784, 0.1], [1047, 0.2]]); };
 
 function rewardText(r) {
   if (r === 'none') return '없음';

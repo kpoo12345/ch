@@ -31,13 +31,13 @@
       </div>
     </div>
 
-    <div id="outBanner" class="out-banner hidden">💥 OUT 💥<div style="font-size:14px;font-weight:600;margin-top:4px">팀원의 부활을 기다리세요!</div></div>
+    <div id="outBanner" class="out-banner hidden">💥 OUT 💥<div style="font-size:14px;font-weight:600;margin-top:4px">이름표를 반납하고 아웃존에서 팀원의 부활을 기다리세요!</div></div>
     <div id="effects"></div>
 
     <div class="card code-card">
       <div class="label">👤 <b id="myName"></b> 님의 이름표 암호</div>
-      <div class="secret" id="secret" title="눌러서 가리기/보이기"></div>
-      <div class="muted">이 숫자를 이름표 안쪽에 적어 등에 붙이세요. 숫자를 눌러 가릴 수 있어요.</div>
+      <div class="secret" id="secret" title="눌러서 보기"></div>
+      <div class="muted" id="codeHint"></div>
     </div>
 
     <div class="card" id="attackCard">
@@ -72,6 +72,7 @@
     </div>
   </div>
 
+  <button id="soundBtn" class="btn primary hidden" style="position:fixed;right:12px;bottom:12px;z-index:800;box-shadow:0 6px 20px rgba(0,0,0,.5)">🔊 알람 소리 켜기</button>
   <div id="disconnected" class="toast toast-danger hidden" style="position:fixed;bottom:10px;left:10px;right:10px">⚠️ 서버 연결이 끊겼습니다. 다시 연결 중…</div>
 
   <script src="/socket.io/socket.io.js"></script>

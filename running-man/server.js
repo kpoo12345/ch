@@ -106,6 +106,7 @@ function createRoom() {
     silence: {}, // teamId -> until
     links: [], // 큐피드 [{a,b}]
     missions: [],
+    alarms: [],
     feed: [],
     winner: null,
   };
@@ -376,6 +377,8 @@ function blockedReason(room, p, forAttack) {
   return null;
 }
 
+const WRONG_LOCK_SEC = [5, 15, 60];
+const WRONG_RESET_MS = 2 * 60 * 1000;
 function attack(room, p, codeRaw) {
   const code = String(codeRaw || '').replace(/\D/g, '');
   const blocked = blockedReason(room, p, true);
@@ -385,18 +388,14 @@ function attack(room, p, codeRaw) {
 
   const target = Object.values(room.players).find((x) => x.code === code);
   if (!target) {
+    // 무작위로 숫자를 찍어 맞히는 것을 막기 위해 틀릴수록 잠금이 길어짐
+    if (now() - (p.lastWrongAt || 0) > WRONG_RESET_MS) p.wrongTries = 0;
     p.wrongTries = (p.wrongTries || 0) + 1;
-    if (room.usedCodes.includes(code)) {
-      p.lockUntil = now() + 3000;
-      return { ok: false, msg: '🎭 분신술로 이미 무효화된 암호입니다!' };
-    }
-    if (p.wrongTries >= 3) {
-      p.wrongTries = 0;
-      p.lockUntil = now() + 30000;
-      return { ok: false, msg: '❌ 3회 연속 오입력! 30초간 공격이 잠깁니다.' };
-    }
-    p.lockUntil = now() + 3000;
-    return { ok: false, msg: `❌ 없는 암호입니다. (연속 ${p.wrongTries}/3회)` };
+    p.lastWrongAt = now();
+    const sec = WRONG_LOCK_SEC[Math.min(p.wrongTries, WRONG_LOCK_SEC.length) - 1];
+    p.lockUntil = now() + sec * 1000;
+    const why = room.usedCodes.includes(code) ? '🎭 분신술 등으로 무효화된 암호입니다!' : '❌ 없는 암호입니다.';
+    return { ok: false, msg: `${why} ${sec}초간 잠깁니다.${p.wrongTries >= 2 ? ' (계속 틀리면 더 길게 잠겨요)' : ''}` };
   }
   if (!target.alive) return { ok: false, msg: '이미 아웃된 사람의 이름표입니다.' };
   if (target.teamId === p.teamId) return { ok: false, msg: '같은 팀입니다! 🤝' };
@@ -506,6 +505,9 @@ function playerView(room, p) {
     },
     players: publicPlayers(room),
     missions: myTeamMissions,
+    alarms: (room.alarms || [])
+      .filter((a) => t - a.t < ALARM_REPLAY_MS && a.t >= p.joinedAt - 1000 && (!a.teamId || a.teamId === p.teamId) && a.except !== p.id)
+      .map(({ id, t: at, title, body, level }) => ({ id, t: at, title, body, level })),
     reveal,
   };
 }
@@ -545,15 +547,14 @@ function socketsOf(room, pid) {
 function notify(room, pid, title, body, level = 'info') {
   for (const s of socketsOf(room, pid)) s.emit('alarm', { title, body, level, small: true });
 }
+// 전체 알람은 방에 기록해 두고 상태와 함께 보냄 → 화면이 꺼져 있던 폰도 다시 켜면 놓친 알람을 봄
 function broadcastAlarm(room, alarm, exceptPid, teamId) {
-  for (const s of io.sockets.sockets.values()) {
-    if (s.data.room !== room.code || s.data.role !== 'player') continue;
-    if (exceptPid && s.data.pid === exceptPid) continue;
-    const p = room.players[s.data.pid];
-    if (teamId && (!p || p.teamId !== teamId)) continue;
-    s.emit('alarm', alarm);
-  }
+  room.alarms = room.alarms || [];
+  room.alarms.push({ id: rid(4), t: now(), title: alarm.title, body: alarm.body || '', level: alarm.level || 'info', teamId: teamId || null, except: exceptPid || null });
+  if (room.alarms.length > 30) room.alarms.splice(0, room.alarms.length - 30);
+  sync(room);
 }
+const ALARM_REPLAY_MS = 3 * 60 * 1000;
 
 // ───────────────────────── 저장/복구 ─────────────────────────
 let saveTimer = null;
@@ -578,6 +579,15 @@ try {
 } catch (e) {
   console.error('저장 파일을 읽지 못했습니다:', e.message);
 }
+
+// 3일 지난 방은 자동 정리
+function cleanupRooms() {
+  const limit = now() - 3 * 24 * 60 * 60 * 1000;
+  for (const [code, r] of Object.entries(rooms)) if (r.createdAt < limit) delete rooms[code];
+  save();
+}
+cleanupRooms();
+setInterval(cleanupRooms, 60 * 60 * 1000).unref();
 
 // ───────────────────────── 소켓 이벤트 ─────────────────────────
 const safe = (fn) => (...args) => {
@@ -731,7 +741,7 @@ function adminAction(room, a) {
       for (const p of Object.values(room.players)) {
         Object.assign(p, { alive: true, abilities: [], kills: 0, wrongTries: 0, lockUntil: 0, invisibleUntil: 0, clairUntil: 0, bomb: null });
       }
-      Object.assign(room, { status: 'lobby', winner: null, timeStop: null, silence: {}, links: [], missions: [] });
+      Object.assign(room, { status: 'lobby', winner: null, timeStop: null, silence: {}, links: [], missions: [], alarms: [] });
       addFeed(room, '🔄 게임이 초기화되었습니다. (암호와 팀은 유지)', 'system');
       return { ok: true };
     case 'revive':

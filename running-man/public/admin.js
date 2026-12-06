@@ -5,6 +5,7 @@ const KEY = new URLSearchParams(location.hash.slice(1)).get('key');
 const socket = io();
 let S = null;
 let dirty = false;
+let showCodes = false; // 빔프로젝터에 암호가 노출되지 않도록 기본은 가림
 
 if (!ROOM || !KEY) { alert('관리자 링크가 올바르지 않습니다.'); location.href = '/'; }
 $('#roomCode').textContent = ROOM;
@@ -159,16 +160,16 @@ function renderTable() {
   const now = RM.serverNow();
   const abilityOpts = `<option value="">⚡ 능력 지급…</option><option value="random">🎲 랜덤</option>` +
     Object.entries(ABILITIES).map(([k, a]) => `<option value="${k}">${a.icon} ${esc(a.name)}</option>`).join('');
-  $('#pTable').innerHTML = `<tr><th>이름</th><th>팀</th><th>암호</th><th>상태</th><th>초능력</th><th>관리</th></tr>` +
+  $('#pTable').innerHTML = `<tr><th>이름</th><th>팀</th><th><button class="btn sm" id="codeToggle">${showCodes ? '🙈 암호 가리기' : '👁 암호 보기'}</button></th><th>상태</th><th>초능력</th><th>관리</th></tr>` +
     S.players.map((p) => {
       const fx = [];
       if (p.bomb) fx.push(`💣${RM.secLeft(p.bomb.until)}s`);
       if (p.invisibleUntil > now) fx.push('👻');
       return `<tr class="${p.alive ? '' : 'dead'}">
-        <td><span class="dot ${p.connected ? '' : 'off'}"></span>${esc(p.name)}${p.kills ? ` 🎯${p.kills}` : ''}</td>
+        <td style="white-space:nowrap"><span class="dot ${p.connected ? '' : 'off'}"></span>${esc(p.name)}${p.kills ? ` 🎯${p.kills}` : ''}</td>
         <td><select data-move="${p.id}" style="padding:4px;font-size:13px;width:auto;border-left:4px solid ${team(p.teamId).color}">
           ${S.teams.map((t) => `<option value="${t.id}" ${t.id === p.teamId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></td>
-        <td class="mono">${esc(p.code)}</td>
+        <td class="mono">${showCodes ? esc(p.code) : '••••'}</td>
         <td style="white-space:nowrap">${p.alive ? "🟢 생존" : "💀 아웃"} ${fx.join(" ")}</td>
         <td>${p.abilities.map((a) => `<span title="${esc(ABILITIES[a.key].name)} (눌러서 회수)" data-take="${p.id}:${a.uid}" style="cursor:pointer;font-size:18px">${ABILITIES[a.key].icon}</span>`).join('') || '<span class="muted">-</span>'}</td>
         <td style="white-space:nowrap">
@@ -178,6 +179,7 @@ function renderTable() {
           <button class="btn sm" data-kick="${p.id}" title="퇴장">🚪</button>
         </td></tr>`;
     }).join('');
+  $('#codeToggle').onclick = () => { showCodes = !showCodes; renderTable(); };
   const name = (id) => (S.players.find((p) => p.id === id) || {}).name;
   document.querySelectorAll('[data-move]').forEach((s) => (s.onchange = () => { act('movePlayer', { pid: s.dataset.move, teamId: s.value }); s.blur(); }));
   document.querySelectorAll('[data-give]').forEach((s) => (s.onchange = () => {

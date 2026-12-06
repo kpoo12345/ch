@@ -86,5 +86,6 @@ const RM = (() => {
       return `<li class="feed-${f.type}"><span class="time">${hm}</span> ${esc(f.text)}</li>`;
     }).join('');
 
-  return { serverNow, syncClock, secLeft, esc, $, alarm, toast, beep, keepAwake, feedHtml, unlockAudio };
+  const audioReady = () => !!ctx && ctx.state === 'running';
+  return { audioReady, serverNow, syncClock, secLeft, esc, $, alarm, toast, beep, keepAwake, feedHtml, unlockAudio };
 })();
